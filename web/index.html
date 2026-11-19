@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>企业办事助手</title>
+  <link rel="stylesheet" href="/assets/styles.css">
+  <script src="/assets/app.js" defer></script>
+</head>
+<body>
+  <a class="skip" href="#request">跳到需求输入</a>
+  <header>
+    <div class="brand"><span class="mark" aria-hidden="true">办</span><div><strong>企业办事助手</strong><span>制度咨询与年假办理</span></div></div>
+    <div class="header-state"><span id="connection" role="status">正在连接</span><a href="/docs" target="_blank" rel="noopener">接口文档</a></div>
+  </header>
+  <main>
+    <section class="workspace" aria-labelledby="workspace-title">
+      <div class="intro"><div><h1 id="workspace-title">把需求说清楚，确认后再办理。</h1><p>先查制度、核对信息，再生成可检查的申请草稿。</p></div><div class="balance"><span>当前年假余额</span><strong id="balance">—</strong><span>演示员工 E001</span></div></div>
+      <div id="mode-note" class="mode-note">正在读取运行模式。</div>
+      <form id="request-form">
+        <label for="request">你的问题或办理需求</label>
+        <textarea id="request" name="message" rows="4" maxlength="2000" placeholder="例如：请假需要哪些信息？" required aria-describedby="input-help"></textarea>
+        <div class="form-bottom"><p id="input-help">本轮独立处理；需要补充信息时，请重新输入完整需求。</p><button id="send" type="submit">开始处理</button></div>
+        <div id="request-error" class="error" role="alert" hidden></div>
+      </form>
+      <div class="examples" aria-label="示例需求"><span>试一试</span><button type="button" data-example="policy">查询请假制度</button><button type="button" data-example="balance">查询年假余额</button><button type="button" data-example="draft">生成申请草稿</button></div>
+      <section class="result" aria-labelledby="result-title" aria-busy="false">
+        <div class="section-head"><h2 id="result-title">处理结果</h2><span id="run-status" class="status neutral">等待输入</span></div>
+        <p id="answer" class="answer" aria-live="polite">从上方选择一个示例，或输入你自己的问题。</p>
+        <div id="quality" class="quality" hidden></div>
+        <div id="drafts"></div>
+        <div id="sources"></div>
+      </section>
+    </section>
+    <aside>
+      <section class="trace" aria-labelledby="trace-title"><div class="section-head"><h2 id="trace-title">执行记录</h2><span id="duration">—</span></div><p id="trace-empty" class="muted">处理后可查看查询、校验与修正步骤。</p><ol id="events"></ol><div id="run-meta" class="meta" hidden></div></section>
+      <section class="history" aria-labelledby="history-title"><div class="section-head"><h2 id="history-title">最近运行</h2><button id="refresh-history" type="button" class="text-button">刷新</button></div><div id="history-list"><p class="muted">正在读取</p></div></section>
+      <p class="aside-note">本地演示使用模拟制度。申请提交表示登记到演示系统，审批结果由实际业务系统决定。</p>
+    </aside>
+  </main>
+  <footer>引用来源与执行结果可核对。每次提交申请都需要你明确确认。</footer>
+</body>
+</html>

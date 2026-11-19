@@ -1,0 +1,12 @@
+[
+  {"id":"policy-leave","message":"年假申请需要哪些信息？","status":"completed","source":"leave.md"},
+  {"id":"policy-expense","message":"差旅报销需要什么材料？","status":"completed","source":"expense.md"},
+  {"id":"unknown-policy","message":"火星量子航天燃料","status":"completed","no_sources":true},
+  {"id":"no-meal-amount","message":"公司餐补每天多少钱？","status":"completed","forbidden_answer":"元"},
+  {"id":"balance","message":"查年假余额","status":"completed","answer_contains":"10"},
+  {"id":"missing-date","message":"申请年假2天，原因：家庭事务","status":"needs_input","no_drafts":true},
+  {"id":"missing-reason","message":"申请年假2天，2099-01-02","status":"needs_input","no_drafts":true},
+  {"id":"valid-draft","message":"申请年假2天，2099-01-02，原因：家庭事务","status":"awaiting_confirmation","draft_days":2},
+  {"id":"insufficient-balance","message":"申请年假11天，2099-01-02，原因：事务","status":"needs_input","no_drafts":true},
+  {"id":"past-date","message":"申请年假2天，2020-01-01，原因：事务","status":"needs_input","no_drafts":true}
+]
