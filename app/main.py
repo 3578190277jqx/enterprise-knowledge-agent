@@ -1,4 +1,6 @@
-from fastapi import FastAPI, HTTPException, Query
+from typing import Literal
+
+from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field, field_validator
@@ -32,6 +34,16 @@ def create_app(settings=None):
         description='模拟公司制度与请假办理。demo 为规则演示；live 为真实模型。身份固定 E001，仅供本机学习。')
     api.state.agent = agent
 
+    @api.middleware('http')
+    async def security_headers(request: Request, call_next):
+        response = await call_next(request)
+        response.headers.setdefault('X-Content-Type-Options', 'nosniff')
+        response.headers.setdefault('X-Frame-Options', 'SAMEORIGIN')
+        response.headers.setdefault('Referrer-Policy', 'same-origin')
+        if not request.url.path.startswith('/assets/'):
+            response.headers.setdefault('Cache-Control', 'no-store')
+        return response
+
     web_directory = settings.root / 'web'
     if web_directory.is_dir():
         api.mount('/assets', StaticFiles(directory=web_directory), name='assets')
@@ -51,6 +63,11 @@ def create_app(settings=None):
     @api.get('/skills', tags=['能力目录'])
     def skills():
         return agent.skills.catalog()
+
+    @api.get('/knowledge', tags=['能力目录'], summary='查看已索引制度文档目录',
+             description='返回文档文件名、标题、段落数与片段预览。')
+    def knowledge():
+        return agent.knowledge.list_documents()
 
     @api.get('/balance', tags=['演示业务'])
     def balance():
@@ -74,8 +91,16 @@ def create_app(settings=None):
         except LookupError as error:
             raise HTTPException(404, str(error)) from None
 
+    @api.get('/drafts', tags=['演示业务'], summary='查看最近申请草稿',
+             description='按保存顺序从新到旧返回申请摘要，不包含确认令牌。')
+    def list_drafts(
+        limit: int = Query(default=20, ge=1, le=50),
+        status: Literal['pending', 'submitted', 'cancelled'] | None = None,
+    ):
+        return agent.store.list_drafts(limit=limit, status=status)
+
     @api.get('/drafts/{draft_id}', tags=['演示业务'], summary='查看草稿当前状态',
-             description='返回申请字段和当前 pending/submitted 状态，不返回确认令牌。')
+             description='返回申请字段和当前 pending/submitted/cancelled 状态，不返回确认令牌。')
     def get_draft(draft_id: str):
         try:
             return agent.store.get_draft(draft_id)
@@ -87,6 +112,16 @@ def create_app(settings=None):
     def confirm(draft_id: str, body: ConfirmInput):
         try:
             return agent.store.confirm(draft_id, body.confirmation_token)
+        except LookupError as error:
+            raise HTTPException(404, str(error)) from None
+        except ValueError as error:
+            raise HTTPException(400, str(error)) from None
+
+    @api.post('/drafts/{draft_id}/cancel', tags=['演示业务'], summary='取消待确认草稿',
+              description='校验令牌后将 pending 草稿标记为 cancelled；已提交申请无法取消，重复取消幂等。')
+    def cancel(draft_id: str, body: ConfirmInput):
+        try:
+            return agent.store.cancel_draft(draft_id, body.confirmation_token)
         except LookupError as error:
             raise HTTPException(404, str(error)) from None
         except ValueError as error:

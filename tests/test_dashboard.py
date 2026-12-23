@@ -126,6 +126,49 @@ class DashboardTests(unittest.TestCase):
         self.assertEqual(response.status_code, 404)
         self.assertEqual(response.json(), {'detail': '申请不存在'})
 
+    def test_security_and_cache_headers_attached(self):
+        api_res = self.client.get('/health')
+        self.assertEqual(api_res.headers.get('x-content-type-options'), 'nosniff')
+        self.assertEqual(api_res.headers.get('x-frame-options'), 'SAMEORIGIN')
+        self.assertEqual(api_res.headers.get('referrer-policy'), 'same-origin')
+        self.assertEqual(api_res.headers.get('cache-control'), 'no-store')
+
+        asset_res = self.static_client().get('/assets/app.js')
+        self.assertEqual(asset_res.headers.get('x-content-type-options'), 'nosniff')
+        self.assertNotEqual(asset_res.headers.get('cache-control'), 'no-store')
+
+    def test_drafts_list_filter_and_cancel_endpoint_never_expose_tokens(self):
+        run = self.client.post('/agent/run', json={'message': '申请年假2天，2099-01-02，原因：家庭事务'}).json()
+        draft = run['drafts'][0]
+        listed = self.client.get('/drafts?status=pending')
+        self.assertEqual(listed.status_code, 200)
+        self.assertEqual(len(listed.json()), 1)
+        self.assertEqual(listed.json()[0]['draft_id'], draft['draft_id'])
+        self.assertNotIn(draft['confirmation_token'], listed.text)
+
+        bad_cancel = self.client.post(f"/drafts/{draft['draft_id']}/cancel", json={'confirmation_token': 'wrong'})
+        self.assertEqual(bad_cancel.status_code, 400)
+        missing_cancel = self.client.post('/drafts/missing/cancel', json={'confirmation_token': 'tok'})
+        self.assertEqual(missing_cancel.status_code, 404)
+
+        cancelled = self.client.post(f"/drafts/{draft['draft_id']}/cancel",
+                                     json={'confirmation_token': draft['confirmation_token']})
+        self.assertEqual(cancelled.status_code, 200)
+        self.assertEqual(cancelled.json()['status'], 'cancelled')
+        self.assertEqual(cancelled.json()['remaining_days'], 10)
+        self.assertEqual(self.client.get('/drafts?status=pending').json(), [])
+        self.assertEqual(len(self.client.get('/drafts?status=cancelled').json()), 1)
+
+        confirm_after_cancel = self.client.post(f"/drafts/{draft['draft_id']}/confirm",
+                                                json={'confirmation_token': draft['confirmation_token']})
+        self.assertEqual(confirm_after_cancel.status_code, 400)
+
+    def test_knowledge_catalog_endpoint(self):
+        response = self.client.get('/knowledge')
+        self.assertEqual(response.status_code, 200)
+        docs = response.json()
+        self.assertEqual([doc['source'] for doc in docs], ['expense.md', 'leave.md'])
+
 
 if __name__ == '__main__':
     unittest.main()

@@ -1,4 +1,5 @@
 """A deliberately small harness: model -> validated tools -> model, bounded by budgets."""
+import contextlib
 import json
 import re
 import time
@@ -149,77 +150,81 @@ class Agent:
         system = system_prompt(self.skills.catalog(), local_today())
         messages = [{'role': 'system', 'content': system}, {'role': 'user', 'content': message}]
         draft_rejected, correction_requested = False, False
-        for step in range(1, self.settings.max_steps + 1):
-            start = time.monotonic()
-            reply = self.provider.complete(messages, self.tools.schemas())
-            assistant = reply['message']
-            result['events'].append({'type': 'model', 'step': step, 'attempts': reply.get('attempts', 1),
-                                     'duration_ms': round((time.monotonic() - start) * 1000)})
-            tokens = reply.get('usage', {}).get('total_tokens', 0)
-            if type(tokens) is int and tokens >= 0:
-                result['usage']['total_tokens'] += tokens
-            calls = assistant.get('tool_calls')
-            if calls is None:
-                calls = []
-            if not isinstance(calls, list) or len(calls) > 8:
-                raise ProviderError('模型工具调用超过单轮预算或响应格式不合法')
-            if not calls:
-                content = assistant.get('content')
-                if not isinstance(content, str) or not content.strip():
-                    raise ProviderError('模型响应格式缺少有效回答')
-                quality = review_answer(content, result['sources'], result['events'], message)
-                if draft_rejected:
-                    # A clarification needs no policy citation; its factual claims still require checks.
-                    quality['warnings'] = [warning for warning in quality['warnings'] if warning['code'] != 'missing_citation']
-                    quality['status'] = 'review_required' if quality['warnings'] else 'passed'
-                result['quality'] = quality
-                if quality['warnings']:
-                    if not correction_requested and step < self.settings.max_steps:
-                        correction_requested = True
-                        result['events'].append({'type': 'quality_repair', 'message': '回答未通过依据检查，已要求模型修正。'})
-                        messages.append({key: assistant[key] for key in ('role', 'content', 'reasoning_content') if key in assistant})
-                        messages.append({'role': 'system', 'content': repair_prompt(quality, result['sources'], result['events'])})
-                        continue
-                    result.update(status='failed', answer='回答未通过依据检查，请查看质量提示并重新提问。')
+        session_ctx = self.provider.session() if hasattr(self.provider, 'session') else contextlib.nullcontext()
+        with session_ctx:
+            for step in range(1, self.settings.max_steps + 1):
+                start = time.monotonic()
+                reply = self.provider.complete(messages, self.tools.schemas())
+                assistant = reply['message']
+                result['events'].append({'type': 'model', 'step': step, 'attempts': reply.get('attempts', 1),
+                                         'duration_ms': round((time.monotonic() - start) * 1000)})
+                usage = reply.get('usage') or {}
+                for token_key in ('total_tokens', 'prompt_tokens', 'completion_tokens'):
+                    value = usage.get(token_key)
+                    if type(value) is int and value >= 0:
+                        result['usage'][token_key] = result['usage'].get(token_key, 0) + value
+                calls = assistant.get('tool_calls')
+                if calls is None:
+                    calls = []
+                if not isinstance(calls, list) or len(calls) > 8:
+                    raise ProviderError('模型工具调用超过单轮预算或响应格式不合法')
+                if not calls:
+                    content = assistant.get('content')
+                    if not isinstance(content, str) or not content.strip():
+                        raise ProviderError('模型响应格式缺少有效回答')
+                    quality = review_answer(content, result['sources'], result['events'], message)
+                    if draft_rejected:
+                        # A clarification needs no policy citation; its factual claims still require checks.
+                        quality['warnings'] = [warning for warning in quality['warnings'] if warning['code'] != 'missing_citation']
+                        quality['status'] = 'review_required' if quality['warnings'] else 'passed'
+                    result['quality'] = quality
+                    if quality['warnings']:
+                        if not correction_requested and step < self.settings.max_steps:
+                            correction_requested = True
+                            result['events'].append({'type': 'quality_repair', 'message': '回答未通过依据检查，已要求模型修正。'})
+                            messages.append({key: assistant[key] for key in ('role', 'content', 'reasoning_content') if key in assistant})
+                            messages.append({'role': 'system', 'content': repair_prompt(quality, result['sources'], result['events'])})
+                            continue
+                        result.update(status='failed', answer='回答未通过依据检查，请查看质量提示并重新提问。')
+                        return
+                    result.update(status='needs_input' if draft_rejected else 'completed', answer=content)
                     return
-                result.update(status='needs_input' if draft_rejected else 'completed', answer=content)
-                return
-            # Validate the full batch before any tool can create a draft.
-            ids = set()
-            for call in calls:
-                if (not isinstance(call, dict) or not isinstance(call.get('id'), str)
-                    or not call['id'] or call['id'] in ids or call.get('type') != 'function'
-                    or not isinstance(call.get('function'), dict)
-                    or not isinstance(call['function'].get('name'), str)):
-                    raise ProviderError('模型工具响应格式不合法')
-                ids.add(call['id'])
-            # Preserve reasoning_content for providers that require it, only in memory.
-            history_message = {key: assistant[key] for key in ('role', 'content', 'tool_calls', 'reasoning_content') if key in assistant}
-            history_message['role'] = 'assistant'
-            messages.append(history_message)
-            for call in calls:
-                name = call['function']['name']
-                try:
-                    arguments = json.loads(call['function'].get('arguments', ''))
-                    if not isinstance(arguments, dict):
-                        raise ValueError('Expected object')
-                    issues = validate_draft_evidence(message, arguments, local_today()) if name == 'create_leave_draft' else []
-                    if issues:
-                        draft_rejected = True
-                        response = {'ok': False, 'error': '；'.join(issues)}
-                        result['events'].append({'type': 'tool', 'name': name, 'ok': False, 'error': response['error']})
-                    else:
-                        response = self._execute(name, arguments, result)
-                        if name == 'create_leave_draft' and not response['ok']:
+                # Validate the full batch before any tool can create a draft.
+                ids = set()
+                for call in calls:
+                    if (not isinstance(call, dict) or not isinstance(call.get('id'), str)
+                        or not call['id'] or call['id'] in ids or call.get('type') != 'function'
+                        or not isinstance(call.get('function'), dict)
+                        or not isinstance(call['function'].get('name'), str)):
+                        raise ProviderError('模型工具响应格式不合法')
+                    ids.add(call['id'])
+                # Preserve reasoning_content for providers that require it, only in memory.
+                history_message = {key: assistant[key] for key in ('role', 'content', 'tool_calls', 'reasoning_content') if key in assistant}
+                history_message['role'] = 'assistant'
+                messages.append(history_message)
+                for call in calls:
+                    name = call['function']['name']
+                    try:
+                        arguments = json.loads(call['function'].get('arguments', ''))
+                        if not isinstance(arguments, dict):
+                            raise ValueError('Expected object')
+                        issues = validate_draft_evidence(message, arguments, local_today()) if name == 'create_leave_draft' else []
+                        if issues:
                             draft_rejected = True
-                except (ValueError, TypeError):
-                    if name == 'create_leave_draft':
-                        draft_rejected = True
-                    response = {'ok': False, 'error': '工具 arguments 必须为 JSON 对象'}
-                    result['events'].append({'type': 'tool', 'name': name, 'ok': False, 'error': response['error']})
-                if result['drafts']:
-                    self._pending(result)
-                    return
-                messages.append({'role': 'tool', 'tool_call_id': call['id'],
-                                 'content': json.dumps(response, ensure_ascii=False)})
+                            response = {'ok': False, 'error': '；'.join(issues)}
+                            result['events'].append({'type': 'tool', 'name': name, 'ok': False, 'error': response['error']})
+                        else:
+                            response = self._execute(name, arguments, result)
+                            if name == 'create_leave_draft' and not response['ok']:
+                                draft_rejected = True
+                    except (ValueError, TypeError):
+                        if name == 'create_leave_draft':
+                            draft_rejected = True
+                        response = {'ok': False, 'error': '工具 arguments 必须为 JSON 对象'}
+                        result['events'].append({'type': 'tool', 'name': name, 'ok': False, 'error': response['error']})
+                    if result['drafts']:
+                        self._pending(result)
+                        return
+                    messages.append({'role': 'tool', 'tool_call_id': call['id'],
+                                     'content': json.dumps(response, ensure_ascii=False)})
         raise ProviderError('达到最大执行步数，运行已停止；请缩小需求或检查工具循环')

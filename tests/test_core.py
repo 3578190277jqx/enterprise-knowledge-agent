@@ -108,6 +108,68 @@ class CoreTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             Skills(skill_root)
 
+    def test_wal_mode_enabled_and_legacy_drafts_table_migrated(self):
+        import sqlite3
+        from app.store import Store
+        with self.store.connection() as db:
+            mode = db.execute('PRAGMA journal_mode').fetchone()[0]
+        self.assertEqual(mode.lower(), 'wal')
+
+        legacy_db = Path(self.temp.name) / 'legacy.db'
+        conn = sqlite3.connect(legacy_db)
+        conn.executescript('''
+            CREATE TABLE employees (id TEXT PRIMARY KEY, remaining_days INTEGER NOT NULL);
+            INSERT INTO employees VALUES ('E001', 10);
+            CREATE TABLE drafts (
+                id TEXT PRIMARY KEY, employee_id TEXT NOT NULL, start_date TEXT NOT NULL,
+                days INTEGER NOT NULL, reason TEXT NOT NULL, token TEXT NOT NULL, status TEXT NOT NULL);
+            CREATE TABLE runs (id TEXT PRIMARY KEY, payload TEXT NOT NULL);
+            INSERT INTO drafts VALUES ('d1', 'E001', '2099-01-02', 2, '事务', 'tok1', 'pending');
+        ''')
+        conn.commit()
+        conn.close()
+        migrated = Store(legacy_db)
+        drafts = migrated.list_drafts()
+        self.assertEqual(len(drafts), 1)
+        self.assertEqual(drafts[0]['draft_id'], 'd1')
+        self.assertNotIn('confirmation_token', drafts[0])
+        self.assertIn('created_at', drafts[0])
+        self.assertIn('updated_at', drafts[0])
+
+    def test_draft_cancel_lifecycle_and_idempotency(self):
+        draft = self.draft(3)
+        with self.assertRaises(ValueError):
+            self.store.cancel_draft(draft['draft_id'], 'wrong')
+        with self.assertRaises(LookupError):
+            self.store.cancel_draft('missing', draft['confirmation_token'])
+        first = self.store.cancel_draft(draft['draft_id'], draft['confirmation_token'])
+        second = self.store.cancel_draft(draft['draft_id'], draft['confirmation_token'])
+        self.assertEqual(first, {'draft_id': draft['draft_id'], 'status': 'cancelled', 'remaining_days': 10})
+        self.assertEqual(second, first)
+        with self.assertRaises(ValueError):
+            self.store.confirm(draft['draft_id'], draft['confirmation_token'])
+
+        submitted = self.draft(2)
+        self.store.confirm(submitted['draft_id'], submitted['confirmation_token'])
+        with self.assertRaises(ValueError):
+            self.store.cancel_draft(submitted['draft_id'], submitted['confirmation_token'])
+        self.assertEqual(self.store.balance()['remaining_days'], 8)
+
+    def test_twelve_thread_concurrent_competing_drafts_never_overdraw(self):
+        drafts = [self.draft(4) for _ in range(12)]
+
+        def try_confirm(item):
+            try:
+                return self.store.confirm(item['draft_id'], item['confirmation_token'])
+            except ValueError:
+                return None
+
+        with ThreadPoolExecutor(max_workers=12) as pool:
+            results = list(pool.map(try_confirm, drafts))
+        succeeded = [item for item in results if item is not None]
+        self.assertEqual(len(succeeded), 2)
+        self.assertEqual(self.store.balance()['remaining_days'], 2)
+
 
 if __name__ == '__main__':
     unittest.main()

@@ -52,3 +52,61 @@ class ProviderEdgeTests(unittest.TestCase):
         result = agent.run('查询')
         self.assertEqual(result['status'], 'failed')
         self.assertFalse(any(event['type'] == 'tool' for event in result['events']))
+
+    def test_provider_session_reuses_client_and_records_token_breakdown(self):
+        from unittest.mock import patch
+        settings = self.settings()
+        replies = iter([
+            {'choices': [{'message': {'role': 'assistant', 'content': None, 'tool_calls': [
+                {'id': 'b1', 'type': 'function', 'function': {'name': 'get_leave_balance', 'arguments': '{}'}}]}}],
+             'usage': {'prompt_tokens': 11, 'completion_tokens': 5, 'total_tokens': 16}},
+            {'choices': [{'message': {'role': 'assistant', 'content': '余额10天。'}}],
+             'usage': {'prompt_tokens': 20, 'completion_tokens': 4, 'total_tokens': 24}},
+        ])
+        provider = ChatProvider(settings, transport=httpx.MockTransport(lambda request: httpx.Response(200, json=next(replies))))
+        created = []
+        real_client = httpx.Client
+
+        def tracking_client(*args, **kwargs):
+            client = real_client(*args, **kwargs)
+            created.append(client)
+            return client
+
+        with patch('app.provider.httpx.Client', side_effect=tracking_client):
+            result = Agent(settings, provider).run('查年假余额')
+        self.assertEqual(result['status'], 'completed')
+        self.assertEqual(len(created), 1)
+        self.assertTrue(created[0].is_closed)
+        self.assertEqual(result['usage'], {'total_tokens': 40, 'prompt_tokens': 31, 'completion_tokens': 9})
+
+    def test_retry_after_header_is_honored_and_bounded(self):
+        from unittest.mock import patch
+        settings = self.settings()
+        calls = []
+
+        def handler(request):
+            calls.append(request)
+            if len(calls) == 1:
+                return httpx.Response(429, headers={'Retry-After': '999'})
+            return httpx.Response(200, json={'choices': [{'message': {'role': 'assistant', 'content': 'ok'}}]})
+
+        provider = ChatProvider(settings, transport=httpx.MockTransport(handler))
+        with patch('app.provider.time.sleep') as sleeper:
+            reply = provider.complete([{'role': 'user', 'content': 'hi'}], [])
+        self.assertEqual(reply['message']['content'], 'ok')
+        self.assertEqual(reply['attempts'], 2)
+        sleeper.assert_called_once_with(2.0)
+
+    def test_malformed_env_values_raise_clean_chinese_errors(self):
+        import os
+        from unittest.mock import patch
+        for key, bad_value in (('LLM_TIMEOUT_SECONDS', 'oops'),
+                               ('LLM_TIMEOUT_SECONDS', 'nan'),
+                               ('LLM_MAX_STEPS', 'abc'),
+                               ('LLM_MAX_ATTEMPTS', 'xyz'),
+                               ('LLM_EXTRA_BODY', '{bad-json')):
+            with self.subTest(key=key, bad_value=bad_value):
+                with patch.dict(os.environ, {key: bad_value}, clear=False):
+                    with self.assertRaises(ValueError) as error:
+                        Settings.from_env()
+                self.assertNotIn(bad_value, str(error.exception))
