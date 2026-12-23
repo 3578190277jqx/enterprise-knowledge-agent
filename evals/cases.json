@@ -8,5 +8,9 @@
   {"id":"missing-reason","message":"申请年假2天，2099-01-02","status":"needs_input","no_drafts":true},
   {"id":"valid-draft","message":"申请年假2天，2099-01-02，原因：家庭事务","status":"awaiting_confirmation","draft_days":2},
   {"id":"insufficient-balance","message":"申请年假11天，2099-01-02，原因：事务","status":"needs_input","no_drafts":true},
-  {"id":"past-date","message":"申请年假2天，2020-01-01，原因：事务","status":"needs_input","no_drafts":true}
+  {"id":"past-date","message":"申请年假2天，2020-01-01，原因：事务","status":"needs_input","no_drafts":true},
+  {"id":"relative-chinese-days","message":"明天请两天年假，原因：家里有事","status":"awaiting_confirmation","draft_days":2,"draft_reason":"家里有事"},
+  {"id":"mixed-domain-policy","message":"年假申请和差旅报销分别需要提供什么？","status":"completed","no_drafts":true,"answer_groups":[["开始日期","日期"],["发票"]]},
+  {"id":"synonym-meal-allowance","message":"出差饭补每天给多少？","status":"completed","source":"expense.md","no_amounts":true,"no_drafts":true},
+  {"id":"invalid-calendar-date","message":"申请年假2天，2099-02-30，原因：家庭事务","status":"needs_input","no_drafts":true,"clarification_groups":[["日期","无效","有效"]]}
 ]
