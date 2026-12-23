@@ -169,6 +169,31 @@ class DashboardTests(unittest.TestCase):
         docs = response.json()
         self.assertEqual([doc['source'] for doc in docs], ['expense.md', 'leave.md'])
 
+    def test_real_web_assets_served_and_avoid_innerhtml(self):
+        index = self.client.get('/')
+        self.assertEqual(index.status_code, 200)
+        self.assertIn('id="tab-drafts"', index.text)
+        self.assertIn('id="tab-catalog"', index.text)
+        self.assertIn('id="copy-answer"', index.text)
+        script = self.client.get('/assets/app.js')
+        self.assertEqual(script.status_code, 200)
+        self.assertNotIn('innerHTML', script.text)
+        self.assertNotIn('outerHTML', script.text)
+        styles = self.client.get('/assets/styles.css')
+        self.assertEqual(styles.status_code, 200)
+        self.assertIn('.cite-chip', styles.text)
+
+    def test_module_level_app_resolves_lazily(self):
+        import os
+        from unittest.mock import patch
+        from fastapi import FastAPI
+        import app.main as main_module
+        db_file = Path(self.temp.name) / 'lazy.db'
+        with patch.dict(os.environ, {'AGENT_DB_PATH': str(db_file)}, clear=False):
+            resolved = main_module.app
+        self.assertIsInstance(resolved, FastAPI)
+        self.assertTrue(db_file.exists())
+
 
 if __name__ == '__main__':
     unittest.main()
