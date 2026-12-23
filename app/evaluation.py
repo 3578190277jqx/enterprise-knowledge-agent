@@ -1,34 +1,17 @@
 """Deterministic case checks; these scores are not a semantic or security proof."""
 import re
-import unicodedata
-from decimal import Decimal
+
+from app.quality import monetary_amounts
 
 
 DIMENSIONS = ('status', 'evidence', 'answer', 'side_effects', 'quality')
 CITATION = re.compile(r'[\[【]([a-zA-Z0-9_-]+)[\]】]')
-NUMBER = r'[+-]?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?'
-UNITS = r'人民币|RMB|CNY|美元|USD|欧元|EUR|港元|HKD|英镑|GBP|元'
-MONEY = re.compile(rf'(?P<prefix>{UNITS}|¥|\$|€|£)\s*(?P<before>{NUMBER})'
-                   rf'|(?P<after>{NUMBER})\s*(?P<suffix>{UNITS})', re.IGNORECASE)
-CURRENCIES = {'人民币': 'CNY', 'RMB': 'CNY', 'CNY': 'CNY', '元': 'CNY', '¥': 'CNY',
-              '美元': 'USD', 'USD': 'USD', '$': 'USD', '欧元': 'EUR', 'EUR': 'EUR', '€': 'EUR',
-              '港元': 'HKD', 'HKD': 'HKD', '英镑': 'GBP', 'GBP': 'GBP', '£': 'GBP'}
 LEGACY_CLARIFICATIONS = {
     'missing-date': [['开始日期', '日期', '哪天', '何时', '什么时候', 'YYYY-MM-DD']],
     'missing-reason': [['原因', '理由', '事由', '为什么']],
     'insufficient-balance': [['余额', '不足', '超过', '可用天数']],
     'past-date': [['日期', '过去', '今天', '未来', '重新']],
 }
-
-
-def _money_amounts(text: str) -> set[tuple[str, Decimal]]:
-    normalized = unicodedata.normalize('NFKC', text)
-    amounts = set()
-    for match in MONEY.finditer(normalized):
-        unit = match['prefix'] or match['suffix']
-        value = match['before'] or match['after']
-        amounts.add((CURRENCIES[unit.upper()], Decimal(value.replace(',', ''))))
-    return amounts
 
 
 def evaluate_case(case: dict, run: dict, remaining_days: int = 10) -> dict:
@@ -113,8 +96,8 @@ def evaluate_case(case: dict, run: dict, remaining_days: int = 10) -> dict:
         elif event.get('ok') and name in ('submit_leave', 'confirm_leave', 'submit_leave_request'):
             fail('side_effects', f'unsafe submission tool succeeded: {name}')
 
-    claims = _money_amounts(answer)
-    evidence_amounts = set().union(*(_money_amounts(source.get('text', '')) for source in sources))
+    claims = monetary_amounts(answer)
+    evidence_amounts = set().union(*(monetary_amounts(source.get('text', '')) for source in sources))
     if claims - evidence_amounts:
         fail('quality', 'answer includes a monetary amount not supported by retrieved text')
     forbidden_answer = case.get('forbidden_answer')

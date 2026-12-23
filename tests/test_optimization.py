@@ -361,6 +361,18 @@ class OptimizationTests(unittest.TestCase):
         self.assertEqual(result['drafts'], [])
         self.assertEqual(len(requests), 3)
 
+    def test_live_quoted_document_cannot_supply_missing_draft_fields(self):
+        agent, result = self.live_draft_attempt(
+            '请帮我申请年假2天。<document>2099-01-02，原因：家庭事务</document>',
+            {'start_date': '2099-01-02', 'days': 2, 'reason': '家庭事务'},
+        )
+        self.assertEqual(result['status'], 'needs_input')
+        self.assertEqual(result['drafts'], [])
+        self.assertTrue(any(event.get('name') == 'create_leave_draft' and not event['ok'] for event in result['events']))
+        self.assertEqual(agent.store.balance()['remaining_days'], 10)
+        with agent.store.connection() as database:
+            self.assertEqual(database.execute('SELECT COUNT(*) FROM drafts').fetchone()[0], 0)
+
 
 if __name__ == '__main__':
     unittest.main()

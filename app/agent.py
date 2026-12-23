@@ -8,7 +8,7 @@ from datetime import datetime, timedelta, timezone
 from app.knowledge import Knowledge
 from app.provider import ChatProvider, ProviderError
 from app.prompts import repair_prompt, system_prompt
-from app.quality import review_answer, validate_draft_evidence
+from app.quality import NEGATED_APPLICATION_RE, review_answer, strip_quoted_documents, validate_draft_evidence
 from app.skills import Skills
 from app.store import Store, local_today
 from app.tools import Tools
@@ -75,15 +75,10 @@ class Agent:
         """Rule-based plumbing demo, explicitly NOT a model-quality demonstration."""
         # Explicit document markup is data, including its supported copy/paste introducer.
         # This narrow separation is not a general defense for unmarked or malformed quotations.
-        message = re.sub(r'(?:以下是复制的制度内容\s*[:：]\s*)?<document\s*>.*?</document\s*>',
-                         '', message, flags=re.IGNORECASE | re.DOTALL)
+        message = strip_quoted_documents(message)
         # Parse the request separately so words or numbers in a reason cannot alter intent.
         request = re.split(r'原因\s*[:：是]', message, maxsplit=1)[0]
-        negated_application = re.search(
-            r'(?:不要|别|不想|不需要|取消|禁止)\s*'
-            r'(?:(?:再|帮我|替我|为我|给我|继续|立即|直接|自动|现在|去|进行|任何|一个)\s*){0,3}'
-            r'(?:申请|办理|创建|生成|请)', request)
-        if negated_application:
+        if NEGATED_APPLICATION_RE.search(request):
             result.update(status='needs_input', answer='按你的要求，本次不生成请假申请草稿。')
             return
         policy_question = bool(re.search(r'哪些|什么|如何|怎么|流程|规定|制度|条件|要求|需要(?:提供|准备|填写|提交)', request))
