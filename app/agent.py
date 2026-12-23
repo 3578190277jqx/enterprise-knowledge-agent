@@ -8,7 +8,16 @@ from datetime import datetime, timedelta, timezone
 from app.knowledge import Knowledge
 from app.provider import ChatProvider, ProviderError
 from app.prompts import repair_prompt, system_prompt
-from app.quality import NEGATED_APPLICATION_RE, review_answer, strip_quoted_documents, validate_draft_evidence
+from app.quality import (
+    NEGATED_APPLICATION_RE,
+    REASON_INTRO_RE,
+    extract_dates,
+    extract_days,
+    extract_reason,
+    review_answer,
+    strip_quoted_documents,
+    validate_draft_evidence,
+)
 from app.skills import Skills
 from app.store import Store, local_today
 from app.tools import Tools
@@ -76,8 +85,21 @@ class Agent:
         # Explicit document markup is data, including its supported copy/paste introducer.
         # This narrow separation is not a general defense for unmarked or malformed quotations.
         message = strip_quoted_documents(message)
+        cleaned = message.strip()
+        if re.fullmatch(r'(?:你好|您好|嗨|哈喽|hi|hello)[!！。.,，\s]*', cleaned, re.IGNORECASE):
+            result.update(
+                status='completed',
+                answer='你好！我可以帮你查询公司请假与报销制度、查看当前年假余额，或在信息完整时生成待确认的年假申请草稿。',
+            )
+            return
+        if re.fullmatch(r'(?:你(?:能|可以|会)做什么|怎么用|使用说明|帮助)[？?!！。.\s]*', cleaned):
+            result.update(
+                status='completed',
+                answer='你可以问我：\n1. 制度咨询：例如“年假申请需要哪些信息？”、“差旅报销需要什么材料？”\n2. 余额查询：例如“我还剩多少年假余额？”\n3. 申请草稿：例如“明天请两天年假，原因：家庭事务”（需独立确认后才扣减余额）。',
+            )
+            return
         # Parse the request separately so words or numbers in a reason cannot alter intent.
-        request = re.split(r'原因\s*[:：是]', message, maxsplit=1)[0]
+        request = REASON_INTRO_RE.split(message, maxsplit=1)[0]
         if NEGATED_APPLICATION_RE.search(request):
             result.update(status='needs_input', answer='按你的要求，本次不生成请假申请草稿。')
             return
@@ -86,25 +108,27 @@ class Agent:
         balance_query = ((leave_context and any(word in request for word in ('余额', '剩余', '剩', '还有', '可用')))
                          or bool(re.fullmatch(r'\s*(?:查(?:询)?|查看)?\s*(?:我的)?\s*余额[？?。!！]?\s*', request)))
         application = not policy_question and not balance_query and bool(
-            re.search(r'申请.*(?:年假|请假)|(?:请|年假).*\d+\s*天', request))
+            re.search(r'申请.*(?:年假|请假)|(?:请|年假).*(?:\d+|[一二两三四五六七八九十]+)\s*天', request))
         skill = 'leave-request' if application or (balance_query and not policy_question) else 'policy-qa'
         self._execute('read_skill', {'name': skill}, result)
         if application:
             self._execute('search_knowledge', {'query': '年假申请开始日期天数原因'}, result)
             self._execute('get_leave_balance', {}, result)
-            date_matches = re.findall(r'(?<!\d)\d{4}-\d{2}-\d{2}(?!\d)', request)
-            # Capture the whole numeric expression; never reinterpret -2 or 2.5 as a positive suffix.
-            day_matches = re.findall(r'(?<![0-9A-Za-z_.+\-−－/／])([+\-−－]?\s*[0-9]+(?:[.,，/／][0-9]+)?)\s*天', request)
-            reason_match = re.search(r'原因\s*[:：是]\s*(.+)', message, re.DOTALL)
-            if len(date_matches) != 1 or len(day_matches) != 1 or not reason_match:
-                result.update(status='needs_input', answer='请补充完整的开始日期 YYYY-MM-DD、请假天数和原因。demo 示例：申请年假2天，2099-01-02，原因：家庭事务。')
+            dates = extract_dates(request, local_today())
+            days = extract_days(request)
+            reason = extract_reason(message)
+            if 'invalid-date' in dates:
+                result.update(status='needs_input', answer='开始日期无效，请提供有效的 YYYY-MM-DD（也支持今天、明天、后天或中文日期）。')
                 return
-            days = day_matches[0].strip()
-            if not re.fullmatch(r'[0-9]+', days) or len(days) > 2:
+            if len(dates) != 1 or not reason:
+                result.update(status='needs_input', answer='请补充完整的开始日期 YYYY-MM-DD（或今天/明天/后天）、请假天数和原因。demo 示例：申请年假2天，2099-01-02，原因：家庭事务。')
+                return
+            if len(days) != 1 or not 1 <= days[0] <= 30:
                 result.update(status='needs_input', answer='demo 只支持 1 到 30 的整天数，请明确填写一个正整数天数。')
                 return
-            response = self._execute('create_leave_draft', {'start_date': date_matches[0],
-                'days': int(days), 'reason': reason_match.group(1).strip()}, result)
+            start_date = next(iter(dates))
+            response = self._execute('create_leave_draft', {'start_date': start_date,
+                'days': days[0], 'reason': reason}, result)
             if response['ok']:
                 self._pending(result)
             else:

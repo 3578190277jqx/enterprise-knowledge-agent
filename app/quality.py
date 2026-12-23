@@ -103,13 +103,17 @@ def monetary_amounts(text: str) -> set[tuple[str, Decimal]]:
     return amounts
 
 
-def _days_from_text(message: str) -> list[int]:
-    if (re.search(r'\d+\s*(?:到|至|~|～|-)\s*\d+\s*天', message)
+REASON_INTRO_RE = re.compile(r'(?:原因\s*[:：是为]|(?:因为|由于)(?!什么|哪些))')
+
+
+def extract_days(message: str) -> list[int]:
+    if (re.search(r'\d+\s*(?:到|至|~|～|-|或|或者)\s*\d+\s*天', message)
+        or re.search(r'\d+\s*天\s*(?:或|或者)\s*\d+', message)
         or re.search(r'[+\-−﹣－]\s*\d+(?:\.\d+)?\s*天', message)
         or re.search(r'\d+[.,，/／]\d+\s*天', message)):
         return []
     values = re.findall(r'(?<![A-Za-z0-9.,，+/／−﹣－-])(\d+(?:\.\d+)?|[一二两三四五六七八九十]+)\s*天', message)
-    digits = {'一':1,'二':2,'两':2,'三':3,'四':4,'五':5,'六':6,'七':7,'八':8,'九':9,'十':10}
+    digits = {'一': 1, '二': 2, '两': 2, '三': 3, '四': 4, '五': 5, '六': 6, '七': 7, '八': 8, '九': 9, '十': 10}
     result = []
     for value in values:
         if value.isdigit():
@@ -127,8 +131,13 @@ def _days_from_text(message: str) -> list[int]:
     return result
 
 
-def _dates_from_text(message: str, today: date) -> set[str]:
-    values = set(re.findall(r'(?<!\d)\d{4}-\d{2}-\d{2}(?!\d)', message))
+def extract_dates(message: str, today: date) -> set[str]:
+    values = set()
+    for raw in re.findall(r'(?<!\d)\d{4}-\d{2}-\d{2}(?!\d)', message):
+        try:
+            values.add(date.fromisoformat(raw).isoformat())
+        except ValueError:
+            values.add('invalid-date')
     for year, month, day in re.findall(r'(\d{4})年(\d{1,2})月(\d{1,2})日', message):
         try:
             values.add(date(int(year), int(month), int(day)).isoformat())
@@ -140,6 +149,14 @@ def _dates_from_text(message: str, today: date) -> set[str]:
     return values
 
 
+def extract_reason(message: str) -> str | None:
+    match = re.search(r'(?:原因\s*[:：是为]|(?:因为|由于)(?!什么|哪些))\s*(.+)', message, re.DOTALL)
+    if not match:
+        return None
+    reason = match.group(1).strip()
+    return reason or None
+
+
 def validate_draft_evidence(message: str, arguments: dict, today: date) -> list[str]:
     message = strip_quoted_documents(message)
     errors = []
@@ -147,17 +164,17 @@ def validate_draft_evidence(message: str, arguments: dict, today: date) -> list[
         or NEGATED_APPLICATION_RE.search(message)
         or re.search(r'需要哪些|需要什么|哪些材料|什么材料|申请流程|申请条件|如何申请|怎么申请', message)):
         errors.append('用户没有明确要求生成申请，请先询问是否办理')
-    dates = _dates_from_text(message, today)
-    if len(dates) != 1 or arguments.get('start_date') not in dates:
+    dates = extract_dates(message, today)
+    if len(dates) != 1 or 'invalid-date' in dates or arguments.get('start_date') not in dates:
         errors.append('开始日期缺失、存在歧义或与用户输入不一致，请追问')
-    days = _days_from_text(message)
+    days = extract_days(message)
     proposed_days = arguments.get('days')
     if len(days) != 1 or type(proposed_days) is not int or proposed_days != days[0]:
         errors.append('请假天数缺失、不是明确整数或与用户输入不一致，请追问')
     reason = arguments.get('reason')
     normalize = lambda text: re.sub(r'[\s，。,:：;；！？!?]+', '', text)
-    named_reason = re.search(r'(?:原因\s*[:：是为]?|因为|由于)\s*(.+)', message)
-    reason_clauses = [named_reason.group(1)] if named_reason else [
+    named_reason = extract_reason(message)
+    reason_clauses = [named_reason] if named_reason else [
         clause for clause in re.split(r'[，,；;]', message)[1:]
         if not re.search(r'年假|请假|申请|\d+|今天|明天|后天|开始|日期|原因', clause)]
     if (not isinstance(reason, str) or not normalize(reason)

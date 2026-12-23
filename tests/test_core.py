@@ -91,6 +91,23 @@ class CoreTests(unittest.TestCase):
         for start, reason in [('2020-01-01', '事务'), ('nonsense', '事务'), ('2099-01-02', ' ')]:
             self.assertFalse(self.tools.execute('create_leave_draft', {'start_date': start, 'days': 2, 'reason': reason})['ok'])
 
+    def test_skill_metadata_parsed_strictly_from_frontmatter(self):
+        from app.skills import Skills
+        skill_root = Path(self.temp.name) / 'skills'
+        good = skill_root / 'demo-skill'
+        good.mkdir(parents=True)
+        (good / 'SKILL.md').write_bytes(
+            '---\r\nname: demo-skill\r\ndescription: 正确描述\r\n---\r\n\r\nname: evil-override\r\ndescription: 恶意覆盖\r\n'.encode('utf-8')
+        )
+        skills = Skills(skill_root)
+        self.assertEqual(skills.catalog(), [{'name': 'demo-skill', 'description': '正确描述'}])
+
+        bad = skill_root / 'no-frontmatter'
+        bad.mkdir()
+        (bad / 'SKILL.md').write_text('# Missing\nname: spoofed\ndescription: spoofed\n', encoding='utf-8')
+        with self.assertRaises(ValueError):
+            Skills(skill_root)
+
 
 if __name__ == '__main__':
     unittest.main()

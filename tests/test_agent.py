@@ -187,6 +187,48 @@ class AgentTests(unittest.TestCase):
         self.assertEqual(result['status'], 'failed')
         self.assertIn('响应格式', result['answer'])
 
+    def test_demo_supports_relative_and_chinese_dates_and_chinese_days(self):
+        from datetime import timedelta
+        from app.store import local_today
+        agent = self.agent()
+        tomorrow = (local_today() + timedelta(days=1)).isoformat()
+        first = agent.run('明天请两天年假，因为家里有事')
+        self.assertEqual(first['status'], 'awaiting_confirmation')
+        self.assertEqual(first['drafts'][0]['start_date'], tomorrow)
+        self.assertEqual(first['drafts'][0]['days'], 2)
+        self.assertEqual(first['drafts'][0]['reason'], '家里有事')
+
+        second = agent.run('帮我申请年假三天，2099年1月5日开始，由于回老家')
+        self.assertEqual(second['status'], 'awaiting_confirmation')
+        self.assertEqual(second['drafts'][0]['start_date'], '2099-01-05')
+        self.assertEqual(second['drafts'][0]['days'], 3)
+        self.assertEqual(second['drafts'][0]['reason'], '回老家')
+        self.assertEqual(agent.store.balance()['remaining_days'], 10)
+
+    def test_demo_rejects_invalid_calendar_date_and_ambiguous_dates(self):
+        agent = self.agent()
+        for message in ('申请年假2天，2099-02-30，原因：家庭事务',
+                        '申请年假2天，2099-01-02或2099-01-03，原因：家庭事务'):
+            with self.subTest(message=message):
+                result = agent.run(message)
+                self.assertEqual(result['status'], 'needs_input')
+                self.assertEqual(result['drafts'], [])
+
+    def test_demo_handles_greetings_and_help_without_empty_search(self):
+        agent = self.agent()
+        for message in ('你好', 'hi!', '你能做什么？'):
+            with self.subTest(message=message):
+                result = agent.run(message)
+                self.assertEqual(result['status'], 'completed')
+                self.assertEqual(result['sources'], [])
+                self.assertFalse(any(event.get('name') == 'search_knowledge' for event in result['events']))
+
+    def test_demo_reason_question_stays_policy_query(self):
+        result = self.agent().run('请假原因可以写什么？')
+        self.assertEqual(result['status'], 'completed')
+        self.assertEqual(result['drafts'], [])
+        self.assertTrue(result['sources'])
+
 
 if __name__ == '__main__':
     unittest.main()
