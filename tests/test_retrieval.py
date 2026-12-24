@@ -55,7 +55,7 @@ class RetrievalTests(unittest.TestCase):
         self.assertEqual(hits[0]['chunk_id'], 'leave-2')
 
     def test_unrelated_and_blank_queries_return_empty(self):
-        for query in ('火星量子航天燃料', '', '   ', '12345'):
+        for query in ('年终奖有多少？', '社保每月交多少？', '火星量子航天燃料', '', '   ', '12345'):
             with self.subTest(query=query):
                 self.assertEqual(self.knowledge.search(query), [])
 

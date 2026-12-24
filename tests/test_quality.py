@@ -20,6 +20,15 @@ class QualityTests(unittest.TestCase):
         self.assertEqual(self.validate('我明天想请两天年假，家里有事',
                          {'start_date':'2026-10-15','days':2,'reason':'家里有事'}), [])
 
+    def test_live_duration_and_date_must_match_whole_expression(self):
+        args = {'start_date': '2026-10-17', 'days': 2, 'reason': '看病'}
+        self.assertEqual(self.validate('大后天请两天年假，原因：看病', args), [])
+        self.assertEqual(self.validate('申请年假，2026-10-17，2天，原因：看病', args), [])
+        for duration, days in [('一到两天', 2), ('二点五天', 5), ('两天半', 2), ('1，2天', 2)]:
+            with self.subTest(duration=duration):
+                self.assertTrue(self.validate(f'大后天请{duration}年假，原因：看病', {**args, 'days': days}))
+        self.assertTrue(self.validate('大后天请两天年假，因为看病，不要申请', args))
+
     def test_chinese_date_supported(self):
         self.assertEqual(self.validate('帮我请年假2天，从2026年10月16日开始，原因：陪家人',
                          {'start_date':'2026-10-16','days':2,'reason':'陪家人'}), [])

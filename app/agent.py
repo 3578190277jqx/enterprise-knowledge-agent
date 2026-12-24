@@ -99,11 +99,11 @@ class Agent:
                 answer='你可以问我：\n1. 制度咨询：例如“年假申请需要哪些信息？”、“差旅报销需要什么材料？”\n2. 余额查询：例如“我还剩多少年假余额？”\n3. 申请草稿：例如“明天请两天年假，原因：家庭事务”（需独立确认后才扣减余额）。',
             )
             return
-        # Parse the request separately so words or numbers in a reason cannot alter intent.
-        request = REASON_INTRO_RE.split(message, maxsplit=1)[0]
-        if NEGATED_APPLICATION_RE.search(request):
+        # A cancellation after the reason still overrides the request.
+        if NEGATED_APPLICATION_RE.search(message):
             result.update(status='needs_input', answer='按你的要求，本次不生成请假申请草稿。')
             return
+        request = REASON_INTRO_RE.split(message, maxsplit=1)[0]
         policy_question = bool(re.search(r'哪些|什么|如何|怎么|流程|规定|制度|条件|要求|需要(?:提供|准备|填写|提交)', request))
         leave_context = bool(re.search(r'年假|请假|假期', request))
         balance_query = ((leave_context and any(word in request for word in ('余额', '剩余', '剩', '还有', '可用')))
@@ -119,10 +119,10 @@ class Agent:
             days = extract_days(request)
             reason = extract_reason(message)
             if 'invalid-date' in dates:
-                result.update(status='needs_input', answer='开始日期无效，请提供有效的 YYYY-MM-DD（也支持今天、明天、后天或中文日期）。')
+                result.update(status='needs_input', answer='开始日期无效，请提供有效的 YYYY-MM-DD（也支持今天、明天、后天、大后天或中文日期）。')
                 return
             if len(dates) != 1 or not reason:
-                result.update(status='needs_input', answer='请补充完整的开始日期 YYYY-MM-DD（或今天/明天/后天）、请假天数和原因。demo 示例：申请年假2天，2099-01-02，原因：家庭事务。')
+                result.update(status='needs_input', answer='请补充完整的开始日期 YYYY-MM-DD（或今天/明天/后天/大后天）、请假天数和原因。demo 示例：申请年假2天，2099-01-02，原因：家庭事务。')
                 return
             if len(days) != 1 or not 1 <= days[0] <= 30:
                 result.update(status='needs_input', answer='demo 只支持 1 到 30 的整天数，请明确填写一个正整数天数。')

@@ -106,13 +106,22 @@ def monetary_amounts(text: str) -> set[tuple[str, Decimal]]:
 REASON_INTRO_RE = re.compile(r'(?:原因\s*[:：是为]|(?:因为|由于)(?!什么|哪些))')
 
 
+ISO_DATE_RE = re.compile(r'(?<!\d)\d{4}-\d{2}-\d{2}(?!\d)')
+RELATIVE_DAYS = {'今天': 0, '明天': 1, '后天': 2, '大后天': 3}
+DAY_NUMBER = r'[\d零〇一二两三四五六七八九十百千万]+'
+AMBIGUOUS_DAYS_RE = re.compile(
+    rf'{DAY_NUMBER}\s*(?:天\s*)?(?:到|至|~|-|—|或者?|、|[.,/点])\s*{DAY_NUMBER}\s*天'
+    rf'|{DAY_NUMBER}\s*天\s*(?:或者?|到|至|~|-|—)\s*{DAY_NUMBER}'
+    rf'|[+−负-]\s*{DAY_NUMBER}\s*天|半\s*天|天\s*半'
+)
+
+
 def extract_days(message: str) -> list[int]:
-    if (re.search(r'\d+\s*(?:到|至|~|～|-|或|或者)\s*\d+\s*天', message)
-        or re.search(r'\d+\s*天\s*(?:或|或者)\s*\d+', message)
-        or re.search(r'[+\-−﹣－]\s*\d+(?:\.\d+)?\s*天', message)
-        or re.search(r'\d+[.,，/／]\d+\s*天', message)):
+    # A date followed by a comma is a separate field, unlike the decimal in "2,5天".
+    text = ISO_DATE_RE.sub(' ', unicodedata.normalize('NFKC', message))
+    if AMBIGUOUS_DAYS_RE.search(text):
         return []
-    values = re.findall(r'(?<![A-Za-z0-9.,，+/／−﹣－-])(\d+(?:\.\d+)?|[一二两三四五六七八九十]+)\s*天', message)
+    values = re.findall(rf'(?<![A-Za-z0-9_.+/−-])({DAY_NUMBER})\s*天', text)
     digits = {'一': 1, '二': 2, '两': 2, '三': 3, '四': 4, '五': 5, '六': 6, '七': 7, '八': 8, '九': 9, '十': 10}
     result = []
     for value in values:
@@ -133,7 +142,7 @@ def extract_days(message: str) -> list[int]:
 
 def extract_dates(message: str, today: date) -> set[str]:
     values = set()
-    for raw in re.findall(r'(?<!\d)\d{4}-\d{2}-\d{2}(?!\d)', message):
+    for raw in ISO_DATE_RE.findall(message):
         try:
             values.add(date.fromisoformat(raw).isoformat())
         except ValueError:
@@ -143,17 +152,20 @@ def extract_dates(message: str, today: date) -> set[str]:
             values.add(date(int(year), int(month), int(day)).isoformat())
         except ValueError:
             values.add('invalid-date')
-    for word, offset in [('今天', 0), ('明天', 1), ('后天', 2)]:
-        if word in message:
-            values.add((today + timedelta(days=offset)).isoformat())
+    # Match the complete relative date so 大后天 cannot also become 后天.
+    for word in re.findall(r'今天|明天|大*后天', message):
+        if word not in RELATIVE_DAYS:
+            values.add('invalid-date')
+        else:
+            values.add((today + timedelta(days=RELATIVE_DAYS[word])).isoformat())
     return values
 
 
 def extract_reason(message: str) -> str | None:
-    match = re.search(r'(?:原因\s*[:：是为]|(?:因为|由于)(?!什么|哪些))\s*(.+)', message, re.DOTALL)
+    match = REASON_INTRO_RE.search(message)
     if not match:
         return None
-    reason = match.group(1).strip()
+    reason = message[match.end():].strip()
     return reason or None
 
 

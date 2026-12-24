@@ -17,7 +17,6 @@ QUERY_SYNONYMS = {
     '伙食费': ('餐补',),
     '伙食补贴': ('餐补',),
     '餐标': ('餐补',),
-    '多少': ('标准',),
     '凭证': ('发票',),
     '票据': ('发票',),
     '单据': ('发票',),
@@ -58,6 +57,9 @@ def _expand_query_weights(query: str) -> dict[str, float]:
             for target in targets:
                 for token in tokenize(target):
                     weights.setdefault(token, SYNONYM_WEIGHT)
+    # A question word alone is not evidence of a policy topic.
+    if '多少' in normalized and '餐补' in weights:
+        weights.setdefault('标准', SYNONYM_WEIGHT)
     return weights
 
 
