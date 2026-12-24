@@ -222,5 +222,17 @@ class EvaluationCliTests(unittest.TestCase):
         self.assertEqual(report['dimensions']['quality'], {'passed': 0, 'total': 0, 'rate': None, 'skipped': 1})
 
 
+class BenchmarkTests(unittest.TestCase):
+    def test_benchmark_harness_passes_quality_and_concurrency_thresholds(self):
+        from scripts import benchmark
+        report = benchmark.run_benchmark()
+        self.assertTrue(report['passed'], msg=report)
+        self.assertGreaterEqual(report['retrieval']['top1_accuracy'], 0.9)
+        self.assertEqual(report['retrieval']['recall_at_3'], 1.0)
+        self.assertEqual(report['retrieval']['ood_rejection_rate'], 1.0)
+        self.assertTrue(report['concurrency']['competing_safe'])
+        self.assertTrue(report['concurrency']['idempotent_safe'])
+
+
 if __name__ == '__main__':
     unittest.main()

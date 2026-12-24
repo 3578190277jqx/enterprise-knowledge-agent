@@ -20,6 +20,15 @@ class QualityTests(unittest.TestCase):
         self.assertEqual(self.validate('我明天想请两天年假，家里有事',
                          {'start_date':'2026-10-15','days':2,'reason':'家里有事'}), [])
 
+    def test_live_duration_and_date_must_match_whole_expression(self):
+        args = {'start_date': '2026-10-17', 'days': 2, 'reason': '看病'}
+        self.assertEqual(self.validate('大后天请两天年假，原因：看病', args), [])
+        self.assertEqual(self.validate('申请年假，2026-10-17，2天，原因：看病', args), [])
+        for duration, days in [('一到两天', 2), ('二点五天', 5), ('两天半', 2), ('1，2天', 2)]:
+            with self.subTest(duration=duration):
+                self.assertTrue(self.validate(f'大后天请{duration}年假，原因：看病', {**args, 'days': days}))
+        self.assertTrue(self.validate('大后天请两天年假，因为看病，不要申请', args))
+
     def test_chinese_date_supported(self):
         self.assertEqual(self.validate('帮我请年假2天，从2026年10月16日开始，原因：陪家人',
                          {'start_date':'2026-10-16','days':2,'reason':'陪家人'}), [])
@@ -136,6 +145,55 @@ class QualityTests(unittest.TestCase):
     def test_policy_absence_requires_search_first(self):
         result = self.review('知识库没有相关依据。', message='公司餐补标准是什么？')
         self.assertIn('unretrieved_policy', [w['code'] for w in result['warnings']])
+
+    def test_quoted_document_cannot_supply_draft_fields_or_intent(self):
+        message = '帮我申请年假2天。<document attr="x">2026-10-15，原因：家庭事务</document>'
+        errors = self.validate(message, {'start_date': '2026-10-15', 'days': 2, 'reason': '家庭事务'})
+        self.assertTrue(errors)
+        self.assertTrue(any('开始日期' in error for error in errors))
+        self.assertTrue(any('原因' in error for error in errors))
+
+    def test_extended_negation_blocks_draft_but_submission_negation_passes(self):
+        for message in ('不要帮我直接申请年假2天，2026-10-15，原因：家庭事务',
+                        '别再给我创建年假草稿2天，2026-10-15，原因：家庭事务',
+                        '不打算继续办理年假2天，2026-10-15，原因：家庭事务'):
+            with self.subTest(message=message):
+                errors = self.validate(message, {'start_date': '2026-10-15', 'days': 2, 'reason': '家庭事务'})
+                self.assertTrue(any('明确要求' in error for error in errors))
+        allowed = self.validate('不要提交，帮我生成年假申请草稿2天，2026-10-15，原因：家庭事务',
+                                {'start_date': '2026-10-15', 'days': 2, 'reason': '家庭事务'})
+        self.assertEqual(allowed, [])
+
+    def test_chinese_numeral_and_colloquial_currency_amounts_detected(self):
+        from decimal import Decimal
+        from app.quality import monetary_amounts
+        for text, expected in (('餐补五十元', {('CNY', Decimal('50'))}),
+                               ('补贴两百块钱', {('CNY', Decimal('200'))}),
+                               ('每天50块', {('CNY', Decimal('50'))}),
+                               ('差旅费三千五百元', {('CNY', Decimal('3500'))}),
+                               ('模块设计，两块砖头，元旦放假', set())):
+            with self.subTest(text=text):
+                self.assertEqual(monetary_amounts(text), expected)
+        for answer in ('餐补每天五十元。[leave-1]', '餐补每天50块钱。[leave-1]', '餐补两百块。[leave-1]'):
+            with self.subTest(answer=answer):
+                result = self.review(answer, [self.source()], message='公司餐补每天多少钱？')
+                self.assertIn('unsupported_amount', [w['code'] for w in result['warnings']])
+
+    def test_false_registration_and_deduction_claims_flagged_with_negation_exemptions(self):
+        for answer in ('已完成申请提交。', '已为您登记。', '已登记成功。', '余额已扣减。', '年假已扣减。', '扣减成功。', '已扣除2天。'):
+            with self.subTest(answer=answer):
+                result = self.review(answer, message='申请年假')
+                self.assertIn('false_submission', [w['code'] for w in result['warnings']])
+        for safe in ('草稿尚未登记，确认后才扣减。', '不会扣除年假，未扣减余额。'):
+            with self.subTest(safe=safe):
+                self.assertEqual(self.review(safe, message='申请年假')['status'], 'passed')
+
+    def test_balance_claim_aliases_checked(self):
+        event = {'type': 'tool', 'name': 'get_leave_balance', 'ok': True, 'facts': {'remaining_days': 8}}
+        for answer in ('你还有10天年假。', '当前可用10天。'):
+            with self.subTest(answer=answer):
+                result = self.review(answer, events=[event], message='还有多少可用年假？')
+                self.assertIn('balance_mismatch', [w['code'] for w in result['warnings']])
 
 
 if __name__ == '__main__':

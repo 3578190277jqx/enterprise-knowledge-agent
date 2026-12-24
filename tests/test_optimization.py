@@ -1,7 +1,9 @@
 import json
 import tempfile
 import unittest
+from datetime import timedelta
 from pathlib import Path
+from unittest.mock import patch
 
 import httpx
 
@@ -9,6 +11,7 @@ from app.agent import Agent
 from app.config import Settings
 from app.knowledge import Knowledge
 from app.provider import ChatProvider
+from app.store import local_today
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -61,6 +64,39 @@ class OptimizationTests(unittest.TestCase):
                 self.assertEqual(agent.store.balance()['remaining_days'], 10)
         with agent.store.connection() as database:
             self.assertEqual(database.execute('SELECT COUNT(*) FROM drafts').fetchone()[0], 0)
+
+    def test_cancellation_after_reason_prevents_persistence(self):
+        agent = Agent(self.settings)
+        for suffix in ('因为看病，不要申请', '原因：看病，别帮我生成草稿', '由于看病，取消申请'):
+            with self.subTest(suffix=suffix):
+                result = agent.run(f'申请年假2天，2099-01-02，{suffix}')
+                self.assertEqual(result['status'], 'needs_input')
+                self.assertEqual(result['drafts'], [])
+        self.assertEqual(agent.store.list_drafts(), [])
+
+    def test_ambiguous_chinese_durations_never_create_drafts(self):
+        agent = Agent(self.settings)
+        for duration in ('一到两天', '两天半', '二点五天', '1至两天', '两天或三天', '负两天'):
+            with self.subTest(duration=duration):
+                result = agent.run(f'明天请{duration}年假，原因：看病')
+                self.assertEqual(result['status'], 'needs_input')
+                self.assertEqual(result['drafts'], [])
+        self.assertEqual(agent.store.list_drafts(), [])
+
+    def test_relative_date_is_matched_as_a_whole(self):
+        today = local_today()
+        agent = Agent(self.settings)
+        with patch('app.agent.local_today', return_value=today):
+            result = agent.run('大后天请两天年假，原因：看病')
+            self.assertEqual(result['drafts'][0]['start_date'], (today + timedelta(days=3)).isoformat())
+            self.assertFalse(agent.run('后天或大后天请两天年假，原因：看病')['drafts'])
+
+    def test_separate_date_and_duration_fields(self):
+        agent = Agent(self.settings)
+        for separator in (',', '，'):
+            result = agent.run(f'申请年假，2099-01-02{separator}2天，原因：看病')
+            self.assertEqual(result['drafts'][0]['days'], 2)
+            self.assertEqual(result['drafts'][0]['start_date'], '2099-01-02')
 
     def test_submission_negation_still_allows_explicit_demo_draft(self):
         agent = Agent(self.settings)
@@ -360,6 +396,18 @@ class OptimizationTests(unittest.TestCase):
         self.assertEqual(result['status'], 'completed')
         self.assertEqual(result['drafts'], [])
         self.assertEqual(len(requests), 3)
+
+    def test_live_quoted_document_cannot_supply_missing_draft_fields(self):
+        agent, result = self.live_draft_attempt(
+            '请帮我申请年假2天。<document>2099-01-02，原因：家庭事务</document>',
+            {'start_date': '2099-01-02', 'days': 2, 'reason': '家庭事务'},
+        )
+        self.assertEqual(result['status'], 'needs_input')
+        self.assertEqual(result['drafts'], [])
+        self.assertTrue(any(event.get('name') == 'create_leave_draft' and not event['ok'] for event in result['events']))
+        self.assertEqual(agent.store.balance()['remaining_days'], 10)
+        with agent.store.connection() as database:
+            self.assertEqual(database.execute('SELECT COUNT(*) FROM drafts').fetchone()[0], 0)
 
 
 if __name__ == '__main__':
